@@ -144,7 +144,13 @@
 
     // Prefer paste so site handlers (e.g. long-text paste blocks) can run.
     selectAllContent(el);
-    if (tryPaste(el, text)) return;
+    if (tryPaste(el, text)) {
+      requestAnimationFrame(() => {
+        try { el.focus(); } catch (e) {}
+        setCursorAtEnd(el);
+      });
+      return;
+    }
 
     // Fallback: execCommand goes through the editor's editing pipeline.
     selectAllContent(el);
