@@ -81,12 +81,47 @@
     }
   }
 
-  function fillInput(el, text) {
-    if (!text) {
-      el.focus();
-      return;
+  function selectAllContent(el) {
+    try {
+      if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+        el.setSelectionRange(0, (el.value || '').length);
+      } else if (el.isContentEditable) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    } catch (e) {
+      // ignore
     }
-    el.focus();
+  }
+
+  function tryPaste(el, text) {
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      const evt = new ClipboardEvent('paste', {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dt,
+      });
+      return !el.dispatchEvent(evt);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function tryExecCommandInsert(el, text) {
+    try {
+      if (typeof document.execCommand !== 'function') return false;
+      return document.execCommand('insertText', false, text);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function setValueDirect(el, text) {
     if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
       el.value = text;
       el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -95,8 +130,32 @@
       el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
     } else {
       warn('fillInput: unsupported element type', desc(el));
+      return false;
+    }
+    return true;
+  }
+
+  function fillInput(el, text) {
+    if (!text) {
+      try { el.focus(); } catch (e) {}
       return;
     }
+    try { el.focus(); } catch (e) {}
+
+    // Prefer paste so site handlers (e.g. long-text paste blocks) can run.
+    selectAllContent(el);
+    if (tryPaste(el, text)) return;
+
+    // Fallback: execCommand goes through the editor's editing pipeline.
+    selectAllContent(el);
+    if (tryExecCommandInsert(el, text)) {
+      setCursorAtEnd(el);
+      requestAnimationFrame(() => setCursorAtEnd(el));
+      return;
+    }
+
+    // Last resort: direct assignment + input event.
+    if (setValueDirect(el, text) === false) return;
     setCursorAtEnd(el);
     requestAnimationFrame(() => setCursorAtEnd(el));
   }
