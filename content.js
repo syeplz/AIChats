@@ -135,11 +135,33 @@
     return true;
   }
 
+  function simulateClick(el) {
+    try {
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + Math.min(rect.width / 2, 20);
+      const y = rect.top + Math.min(rect.height / 2, 20);
+      const common = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 };
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerdown', { ...common, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      }
+      el.dispatchEvent(new MouseEvent('mousedown', { ...common, buttons: 1, detail: 1 }));
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerup', { ...common, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      }
+      el.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0, detail: 1 }));
+      el.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0, detail: 1 }));
+    } catch (e) {
+      // ignore
+    }
+  }
+
   function fillInput(el, text) {
     if (!text) {
+      simulateClick(el);
       try { el.focus(); } catch (e) {}
       return;
     }
+    simulateClick(el);
     try { el.focus(); } catch (e) {}
 
     // Prefer paste so site handlers (e.g. long-text paste blocks) can run.
