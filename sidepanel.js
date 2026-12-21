@@ -22,6 +22,7 @@ const frameNotice = document.getElementById('frameNotice');
 // Keep-alive frames: one lazily-created iframe per chat, kept alive across
 // switches so drafts and conversations survive.
 const frameByChat = new Map();
+const navSeqByChat = new Map();
 
 // Liveness probe state per chat. probe.js answers a heartbeat only when the
 // frame really is our chat site; a frame Chrome refused to display, or one that
@@ -74,6 +75,9 @@ function armProbe(chatId) {
   rec.dismissed = false;
   clearTimeout(rec.timer);
   probeByChat.set(chatId, rec);
+  navSeqByChat.set(chatId, (navSeqByChat.get(chatId) || 0) + 1);
+  pageInfoByChat.delete(chatId);
+  if (chatId === getActiveChatId()) refreshFavoriteToggle();
   const gen = rec.gen;
   rec.timer = setTimeout(() => {
     if (rec.gen !== gen || rec.ok) return;
@@ -130,6 +134,81 @@ function refreshFrameNotice() {
   const id = getActiveChatId();
   const rec = id ? probeByChat.get(id) : null;
   frameNotice.hidden = !(rec && rec.degraded && !rec.dismissed);
+}
+
+// ── Favorites (conversation sessions) ────────────────────
+const FAV_KEY = 'favoriteSessions';
+const pageInfoByChat = new Map(); // chatId -> { url, title }
+
+function isHomeLikeUrl(rawUrl) {
+  try {
+    const p = new URL(rawUrl).pathname;
+    if (/^\/(auth|login|signin|sign-up|logout)/i.test(p)) return true;
+    const segs = p.split('/').filter(Boolean);
+    if (segs.length === 0) return true;
+    if (segs[0] === 'new' || segs[0] === 'new-chat') return true;
+    if (segs.length === 1 && (segs[0] === 'chat' || segs[0] === 'home' || segs[0] === 'welcome')) return true;
+    if (segs.length === 2 && segs[0] === 'chat' && segs[1] === 'new') return true;
+    if (segs.length === 2 && segs[0] === 'a' && segs[1] === 'chat') return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function normalizeFavUrl(rawUrl) {
+  if (!rawUrl) return '';
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return u.href;
+  } catch {
+    return '';
+  }
+}
+
+function getCurrentPageInfo() {
+  const id = getActiveChatId();
+  if (!id) return null;
+  const info = pageInfoByChat.get(id);
+  if (!info || !normalizeFavUrl(info.url)) return null;
+  return { chatId: id, url: info.url, title: info.title || '' };
+}
+
+async function getFavorites() {
+  const list = await store.get(FAV_KEY);
+  return Array.isArray(list) ? list : [];
+}
+
+async function setFavorites(list) {
+  await store.set(FAV_KEY, list);
+}
+
+function favoriteDefaultTitle(chat, pageTitle) {
+  const t = (pageTitle || '').trim();
+  if (t) return t;
+  const name = (chat?.name || '').trim();
+  return name ? `${name} ${_('sidepanel_favoriteSessionFallback')}` : _('sidepanel_favoriteSessionFallback');
+}
+
+function findFavoriteByUrl(list, url) {
+  return list.find(item => item && item.url === url) || null;
+}
+
+async function refreshFavoriteToggle() {
+  const btn = document.getElementById('btnFavoriteToggle');
+  if (!btn) return;
+  const info = getCurrentPageInfo();
+  const chat = allChats.find(c => c.id === info?.chatId);
+  const canFav = !!(info && chat && !isHomeLikeUrl(info.url));
+  const favorites = await getFavorites();
+  const existing = canFav ? findFavoriteByUrl(favorites, info.url) : null;
+  btn.disabled = !canFav;
+  btn.classList.toggle('active', !!existing);
+  const labelKey = existing ? 'sidepanel_favoriteRemove' : 'sidepanel_favoriteAdd';
+  btn.title = _(labelKey);
+  btn.setAttribute('aria-label', _(labelKey));
+  btn.dataset.url = canFav ? info.url : '';
 }
 
 function createFrame(chat) {
@@ -292,10 +371,22 @@ async function resolveFrameSrc(chat) {
   return chat.url;
 }
 
+function requestPageInfo(chatId) {
+  const iframe = frameByChat.get(chatId);
+  if (!iframe) return;
+  try {
+    iframe.contentWindow?.postMessage({ source: 'aichats-chipbar', type: 'page-info-request' }, '*');
+  } catch {}
+}
+
 function loadChatDirect(id) {
   const chat = allChats.find(c => c.id === id);
   if (!chat) return;
-  if (getActiveChatId() === id) return;
+  if (getActiveChatId() === id) {
+    refreshFavoriteToggle();
+    requestPageInfo(id);
+    return;
+  }
   currentChatId = id;
 
   const isFirstLoad = !frameByChat.has(id);
@@ -306,8 +397,11 @@ function loadChatDirect(id) {
 
   if (isFirstLoad) {
     showLoading(chat);
+    const seq = (navSeqByChat.get(id) || 0) + 1;
+    navSeqByChat.set(id, seq);
     resolveFrameSrc(chat).then(src => {
       if (getActiveChatId() !== id) return;
+      if ((navSeqByChat.get(id) || 0) !== seq) return;
       armProbe(id);
       iframe.src = src;
     });
@@ -315,8 +409,10 @@ function loadChatDirect(id) {
     // Coming back to a live frame: check it is still our chat site instead of
     // waiting up to a full heartbeat interval.
     probeTick();
+    requestPageInfo(id);
   }
   refreshFrameNotice();
+  refreshFavoriteToggle();
 }
 
 // Reload the active frame without dropping the saved conversation, so signing
@@ -517,9 +613,15 @@ async function snapshotClipboard() {
 window.addEventListener('message', (event) => {
   const data = event.data;
   if (!data || data.source !== 'aichats-content') return;
-  if (data.type !== 'probe-ready' && data.type !== 'probe-pong') return;
+  if (data.type !== 'probe-ready' && data.type !== 'probe-pong' && data.type !== 'page-info') return;
   const chatId = probeChatId(event.source);
-  if (chatId) confirmProbe(chatId);
+  if (!chatId) return;
+  if (data.type === 'probe-ready' || data.type === 'probe-pong') confirmProbe(chatId);
+  const url = normalizeFavUrl(data.href || '');
+  if (url) {
+    pageInfoByChat.set(chatId, { url, title: typeof data.title === 'string' ? data.title : '' });
+  }
+  if (chatId === getActiveChatId()) refreshFavoriteToggle();
 });
 
 window.addEventListener('message', async (event) => {
@@ -1230,6 +1332,315 @@ chrome.storage.onChanged.addListener((changes, area) => {
   handlePendingFill(changes.aichatsPendingFill.newValue);
 });
 
+// ── Favorites modal ─────────────────────────────────────
+const favoritesModal = document.getElementById('favoritesModal');
+const favoritesListEl = document.getElementById('favoritesList');
+const favoritesSearch = document.getElementById('favoritesSearch');
+const favoritesEmpty = document.getElementById('favoritesEmpty');
+const favoritesNoResults = document.getElementById('favoritesNoResults');
+const btnFavoriteToggle = document.getElementById('btnFavoriteToggle');
+const btnFavorites = document.getElementById('btnFavorites');
+
+function openFavoritesModal() {
+  favoritesSearch.value = '';
+  favoritesModal.hidden = false;
+  renderFavoritesList();
+  setTimeout(() => favoritesSearch.focus(), 0);
+}
+
+function closeFavoritesModal() {
+  if (favoritesModal.hidden) return;
+  favoritesModal.hidden = true;
+}
+
+async function toggleCurrentFavorite() {
+  const info = getCurrentPageInfo();
+  const chat = allChats.find(c => c.id === info?.chatId);
+  if (!info || !chat || isHomeLikeUrl(info.url)) {
+    showToast(_('sidepanel_favoriteUnavailable'));
+    refreshFavoriteToggle();
+    return;
+  }
+  const favorites = await getFavorites();
+  const idx = favorites.findIndex(item => item && item.url === info.url);
+  if (idx >= 0) {
+    favorites.splice(idx, 1);
+    await setFavorites(favorites);
+    showToast(_('sidepanel_favoriteRemoved'));
+  } else {
+    const now = Date.now();
+    favorites.unshift({
+      id: 'fav_' + now + '_' + Math.random().toString(36).slice(2, 8),
+      url: info.url,
+      title: favoriteDefaultTitle(chat, info.title),
+      siteId: chat.id,
+      siteName: chat.name || '',
+      siteUrl: chat.url || '',
+      siteIcon: chat.icon || '',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await setFavorites(favorites);
+    showToast(_('sidepanel_favoriteAdded'));
+  }
+  refreshFavoriteToggle();
+  if (!favoritesModal.hidden) renderFavoritesList();
+}
+
+function makeFavActionButton(title, svgPathD, className, onClick) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'favorite-action-btn' + (className ? ' ' + className : '');
+  btn.title = title;
+  btn.setAttribute('aria-label', title);
+  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + svgPathD + '</svg>';
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onClick();
+  });
+  return btn;
+}
+
+async function updateFavoriteTitle(id, title) {
+  const favorites = await getFavorites();
+  const item = favorites.find(f => f && f.id === id);
+  if (!item) return;
+  const next = (title || '').trim() || item.title || '';
+  item.title = next;
+  item.updatedAt = Date.now();
+  await setFavorites(favorites);
+  showToast(_('sidepanel_favoriteTitleSaved'));
+  renderFavoritesList();
+}
+
+function startFavoriteEdit(row, item) {
+  const body = row.querySelector('.favorite-item-body');
+  if (!body || body.querySelector('.favorite-edit-input')) return;
+  const titleEl = body.querySelector('.favorite-item-title');
+  if (!titleEl) return;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'favorite-edit-input';
+  input.value = item.title || '';
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    if (save) await updateFavoriteTitle(item.id, input.value);
+    else renderFavoritesList();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  input.addEventListener('blur', () => { finish(true); });
+  input.addEventListener('click', (e) => e.stopPropagation());
+  titleEl.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+async function deleteFavorite(id) {
+  const favorites = await getFavorites();
+  const next = favorites.filter(f => f && f.id !== id);
+  if (next.length === favorites.length) return;
+  await setFavorites(next);
+  showToast(_('sidepanel_favoriteDeleted'));
+  refreshFavoriteToggle();
+  renderFavoritesList();
+}
+
+async function clearAllFavorites() {
+  const favorites = await getFavorites();
+  if (!favorites.length) return;
+  if (!confirm(_('sidepanel_favoritesClearConfirm'))) return;
+  await setFavorites([]);
+  showToast(_('sidepanel_favoritesCleared'));
+  refreshFavoriteToggle();
+  renderFavoritesList();
+}
+
+function findChatForFavorite(fav) {
+  if (!fav) return null;
+  const byId = allChats.find(c => c.id === fav.siteId);
+  if (byId) return byId;
+  try {
+    const origin = new URL(fav.siteUrl || fav.url).origin;
+    return allChats.find(c => {
+      try { return new URL(c.url).origin === origin; } catch { return false; }
+    }) || null;
+  } catch {
+    return null;
+  }
+}
+
+async function updateSnapshotUrl(origin, url) {
+  try {
+    const res = await chrome.storage.session.get(SNAP_KEY);
+    const all = res[SNAP_KEY] || {};
+    const prev = all[origin] || {};
+    all[origin] = { url, draft: prev.draft || '', ts: Date.now() };
+    await chrome.storage.session.set({ [SNAP_KEY]: all });
+  } catch {}
+}
+
+async function openFavorite(fav) {
+  if (!fav || !fav.url) return;
+  const chat = findChatForFavorite(fav);
+  if (!chat) {
+    chrome.tabs.create({ url: fav.url });
+    showToast(_('sidepanel_favoriteOpenedInTab'));
+    return;
+  }
+  closeFavoritesModal();
+
+  // Update dropdown/trigger state without triggering default loadChatDirect navigation.
+  chatSelectDropdown.querySelectorAll('.custom-select-option').forEach(opt => {
+    opt.classList.toggle('active', opt.dataset.id === chat.id);
+  });
+  renderTrigger(chat);
+  currentChatId = chat.id;
+  store.set('sidebarChat', chat.id);
+
+  const iframe = frameByChat.get(chat.id) || createFrame(chat);
+  hideAllFrames();
+  iframe.hidden = false;
+  showLoading(chat);
+  let origin = null;
+  try { origin = new URL(chat.url).origin; } catch {}
+  if (origin) await updateSnapshotUrl(origin, fav.url);
+  armProbe(chat.id);
+  pageInfoByChat.set(chat.id, { url: fav.url, title: fav.title || '' });
+  iframe.src = fav.url;
+  refreshFrameNotice();
+  refreshFavoriteToggle();
+}
+
+async function renderFavoritesList() {
+  const favorites = await getFavorites();
+  const q = (favoritesSearch.value || '').trim().toLowerCase();
+  const filtered = q
+    ? favorites.filter(f => {
+        const hay = `${f.title || ''} ${f.siteName || ''} ${f.url || ''}`.toLowerCase();
+        return hay.includes(q);
+      })
+    : favorites;
+
+  favoritesListEl.innerHTML = '';
+  favoritesEmpty.hidden = !(favorites.length === 0);
+  favoritesNoResults.hidden = !(favorites.length > 0 && filtered.length === 0);
+
+  filtered.forEach((fav) => {
+    const row = document.createElement('div');
+    row.className = 'favorite-item';
+    row.tabIndex = 0;
+    row.title = fav.url || '';
+    row.setAttribute('role', 'button');
+
+    if (fav.siteIcon) {
+      const img = document.createElement('img');
+      img.className = 'favorite-item-icon';
+      img.src = fav.siteIcon;
+      img.alt = '';
+      img.addEventListener('error', () => {
+        const fb = document.createElement('span');
+        fb.className = 'favorite-item-icon-fallback';
+        fb.textContent = 'AI';
+        img.replaceWith(fb);
+      }, { once: true });
+      row.appendChild(img);
+    } else {
+      const fb = document.createElement('span');
+      fb.className = 'favorite-item-icon-fallback';
+      fb.textContent = 'AI';
+      row.appendChild(fb);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'favorite-item-body';
+    const title = document.createElement('div');
+    title.className = 'favorite-item-title';
+    title.textContent = fav.title || fav.url || '';
+    const meta = document.createElement('div');
+    meta.className = 'favorite-item-meta';
+    meta.textContent = fav.siteName || '';
+    body.appendChild(title);
+    body.appendChild(meta);
+    row.appendChild(body);
+
+    const right = document.createElement('div');
+    right.className = 'favorite-item-right';
+    const time = document.createElement('span');
+    time.className = 'favorite-item-time';
+    time.textContent = formatRelTime(fav.updatedAt || fav.createdAt || Date.now());
+    const actions = document.createElement('div');
+    actions.className = 'favorite-item-actions';
+
+    actions.appendChild(makeFavActionButton(
+      _('sidepanel_favoriteEdit'),
+      '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+      '',
+      () => startFavoriteEdit(row, fav)
+    ));
+    actions.appendChild(makeFavActionButton(
+      _('sidepanel_favoriteOpenInNewTab'),
+      '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+      '',
+      () => chrome.tabs.create({ url: fav.url })
+    ));
+    actions.appendChild(makeFavActionButton(
+      _('sidepanel_favoriteDelete'),
+      '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+      'favorite-action-delete',
+      () => deleteFavorite(fav.id)
+    ));
+
+    right.appendChild(time);
+    right.appendChild(actions);
+    row.appendChild(right);
+
+    row.addEventListener('click', () => { openFavorite(fav); });
+    row.addEventListener('keydown', (e) => {
+      if (e.target !== row) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openFavorite(fav);
+      }
+    });
+
+    favoritesListEl.appendChild(row);
+  });
+
+  const existingClear = favoritesModal.querySelector('.favorites-clear-row');
+  if (existingClear) existingClear.remove();
+  if (favorites.length > 0) {
+    const clearRow = document.createElement('div');
+    clearRow.className = 'favorites-clear-row';
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'favorites-clear-btn';
+    clearBtn.textContent = _('sidepanel_favoritesClearAll');
+    clearBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearAllFavorites();
+    });
+    clearRow.appendChild(clearBtn);
+    favoritesListEl.after(clearRow);
+  }
+}
+
+btnFavoriteToggle.addEventListener('click', () => { toggleCurrentFavorite(); });
+btnFavorites.addEventListener('click', () => { openFavoritesModal(); });
+document.getElementById('favoritesClose').addEventListener('click', closeFavoritesModal);
+favoritesModal.addEventListener('click', (e) => {
+  if (e.target === favoritesModal) closeFavoritesModal();
+});
+favoritesSearch.addEventListener('input', () => { renderFavoritesList(); });
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !favoritesModal.hidden) closeFavoritesModal();
+});
+
 async function init() {
   await initI18n();
   translatePage();
@@ -1241,6 +1652,7 @@ async function init() {
   await initComposeFab();
   await consumePendingFill();
   startProbeHeartbeat();
+  await refreshFavoriteToggle();
 
   document.getElementById('themeSelect').addEventListener('change', async (e) => {
     await setTheme(e.target.value);
@@ -1259,6 +1671,10 @@ async function init() {
   store.subscribe('chats', loadConfig);
   store.subscribe('sidebarChat', loadConfig);
   store.subscribe('prompts', renderChips);
+  store.subscribe(FAV_KEY, () => {
+    refreshFavoriteToggle();
+    if (!favoritesModal.hidden) renderFavoritesList();
+  });
 }
 
 init();

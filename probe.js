@@ -26,6 +26,7 @@
         source: CONTENT,
         type: type,
         href: location.href,
+        title: document.title || '',
       }, '*');
     } catch (e) {}
   }
@@ -34,7 +35,8 @@
 
   window.addEventListener('message', function (event) {
     const msg = event.data;
-    if (!msg || msg.source !== PANEL || msg.type !== 'probe-ping') return;
-    post('probe-pong');
+    if (!msg || msg.source !== PANEL) return;
+    if (msg.type !== 'probe-ping' && msg.type !== 'page-info-request') return;
+    post(msg.type === 'page-info-request' ? 'page-info' : 'probe-pong');
   });
 })();
