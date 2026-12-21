@@ -1033,7 +1033,8 @@ body {
 /* ── Favorite toggle ───────────────────────────────────── */
 .btn-icon:disabled {
   opacity: 0.38;
-  cursor: default;
+  cursor: not-allowed;
+  pointer-events: auto;
 }
 
 .btn-icon:disabled:hover {
