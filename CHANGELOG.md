@@ -5,6 +5,38 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.9] - 2026-12-31
+
+### Added
+- Favorite conversations: a star toggle next to the New Chat button saves the
+  current AI conversation (URL, title, site name/URL/icon, timestamps) to
+  `chrome.storage.local` as `favoriteSessions`, deduplicated by URL. The star
+  fills in when the current conversation is saved and toggles it off on the
+  second click. It is disabled on home/new-chat/login pages (and while a frame
+  is loading), with a `not-allowed` cursor on hover.
+- Favorites modal: a bookmark button in the header opens a searchable list of
+  saved conversations across all sites, sorted newest first. Each row shows the
+  site icon, title, site name, and relative time, with hover actions to rename
+  the title inline (Enter/blur to save, Esc to cancel), open in a new tab
+  without closing the modal, or delete; a clear-all row at the end asks for
+  confirmation.
+- Clicking a favorite row closes the modal and opens that exact conversation in
+  its chat site's side-panel iframe, syncing the site dropdown and that origin's
+  `aichats-snapshot` URL (keeping the draft). If the original site was removed,
+  the code falls back to matching a configured site on the same origin, then to
+  opening the URL in a new tab with a notice.
+- `probe.js` now reports `document.title` alongside `href` and answers a
+  `page-info-request` message, so favorites can use the conversation's actual
+  webpage title regardless of the per-site injection toggle.
+
+### Fixed
+- Disabled header icon buttons use `cursor: not-allowed` with `pointer-events:
+  auto` so the disabled cursor shows reliably on hover.
+
+### Docs and metadata
+- Added Favorite Conversations to both READMEs, usage steps, and the store
+  listing copy; updated `PRIVACY.md` to list locally stored favorite data.
+
 ## [1.0.8] - 2026-11-03
 
 ### Added

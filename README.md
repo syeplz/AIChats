@@ -19,6 +19,11 @@ Open AI chats in Chrome's side panel with a dropdown to instantly switch between
 
 **Keep-alive sessions** — switching chats never reloads the page. Each site you visit stays alive in the background, so your drafts and conversations survive switches, and going back is instant.
 
+### Favorite Conversations
+Save any AI conversation you want to return to, across all chat sites. While viewing a conversation, click the star button next to **New Chat** (it is disabled on home/new-chat/login pages, which are not real conversations). The star fills in when the current conversation is already saved; click it again to remove it.
+
+Click the bookmark button to open the **Favorite conversations** modal: search saved entries, rename titles inline (the default title comes from the page title, so you can give ambiguous auto-generated titles a clearer name), open an entry in a new tab without closing the modal, delete one, or clear all. Clicking a favorite row closes the modal and opens that exact conversation in the side panel on its original chat site — the same mechanism as the New Chat button, but with the saved link. Favorites are stored locally in `chrome.storage.local` (URL, title, site metadata, timestamps) and survive browser restarts. If a saved site was removed, the extension tries to match another configured site on the same origin and otherwise opens the link in a new tab.
+
 ### Right-click to Ask
 Select text on any page, right-click, and pick from the **Ask AI with selected text** menu: a quick prompt, **Send selected text**, or **Translate selected text**. The side panel opens on your current chat and the selection is sent immediately (quick prompts auto-send only when that setting is on).
 
@@ -81,8 +86,9 @@ English and Simplified Chinese with a runtime language switcher.
 3. Use the **Quick Prompts** chips to copy pre-built prompts to your clipboard (and auto-fill them into the chat when supported)
 4. Click the floating pencil button to write a one-off prompt, then press **Ctrl/Cmd + Enter** to send it to the current chat
 5. Right-click any selected text and choose **Ask AI with selected text** to send it to your current chat
-6. Click the ↗ button to move the current site to a full-width browser tab
-7. Right-click the icon and select **Options** to customize sites, prompts, and theme
+6. Click the ★ button to favorite the current conversation (or unfavorite it); click the bookmark button to open your favorites, rename titles, or jump back to a saved conversation
+7. Click the ↗ button to move the current site to a full-width browser tab
+8. Right-click the icon and select **Options** to customize sites, prompts, and theme
 
 ---
 

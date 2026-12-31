@@ -72,3 +72,12 @@
 - **运行方式**: `bash scripts/build-zip.sh`
 - **产出物与约定**: 输出 `aichats-store-v1.0.8.zip`（56 个文件，约 158 KB）；相比 1.0.7 多出 `probe.js`；排除 `.DS_Store`、`_metadata`、`.git`、`docs`、`.opencode`、历史 zip、`scripts/images/output*` 及 `assets/*/sidebar.png`
 - **验证方式**: `unzip -p aichats-store-v1.0.8.zip manifest.json | grep '"version"'` 返回 `"version": "1.0.8"`；`unzip -l ... | grep probe.js` 命中；`unzip -l ... | grep -c sidebar.png` 为 0；`unzip -p ... README.md | grep -cE 'DeepSeek|Doubao|Kimi'` 为 0；`node --check probe.js sidepanel.js background.js` 通过
+
+## 2026-12-31 — 构建商店发布包 v1.0.9（会话收藏）
+
+- **操作类型**: 构建/打包 + 版本发布 + 文档更新
+- **脚本路径**: `scripts/build-zip.sh`（未改动，复用）
+- **用途**: 将 `manifest.json` 版本升至 1.0.9，`CHANGELOG.md` 写入 `[1.0.9] - 2026-12-31`，更新中英文 README、商店文案（`docs/store-listing.md`）与 `PRIVACY.md`，随后构建 Chrome Web Store 上传包 `aichats-store-v1.0.9.zip`。本版内容：跨站会话收藏（`favoriteSessions` 存本地、星标切换、收藏弹窗搜索/行内改标题/删除/清空、侧栏按收藏链接打开）、`probe.js` 上报 `document.title` 与 `page-info-request`、禁用图标按钮的 `not-allowed` 光标
+- **运行方式**: `bash scripts/build-zip.sh`
+- **产出物与约定**: 输出 `aichats-store-v1.0.9.zip`（56 个文件，约 164 KB）；排除 `.DS_Store`、`_metadata`、`.git`、`docs`、`.opencode`、历史 zip、`scripts/images/output*` 及 `assets/*/sidebar.png`
+- **验证方式**: `unzip -p aichats-store-v1.0.9.zip manifest.json | grep '"version"'` 返回 `"version": "1.0.9"`；包内文件数为 56；`unzip -l ... | grep -c sidebar.png` 为 0；`unzip -p ... README.md | grep -cE 'DeepSeek|Doubao|Kimi'` 为 0；`node --check probe.js sidepanel.js background.js` 与 JSON 解析均通过
